@@ -7,12 +7,29 @@ if (!defined('ABSPATH')) {
 }
 
 use AllowDynamicProperties;
+use BitApps\Assist\Config;
+use BitApps\Assist\Deps\BitApps\WPKit\Hooks\Hooks;
 use BitApps\Assist\Deps\BitApps\WPKit\Http\Request\Request;
+use BitApps\Assist\Model\Widget;
+use BitApps\Assist\Model\WidgetChannel;
 use WP_Query;
 
 #[AllowDynamicProperties]
 final class WpSearchController
 {
+    /**
+     * Channel name stored for the WP Search channel.
+     */
+    private const CHANNEL_NAME = 'WP-Search';
+
+    /**
+     * Post types the channel falls back to when an admin saves the
+     * channel without touching the post type checkboxes.
+     *
+     * @var string[]
+     */
+    private const DEFAULT_POST_TYPES = ['post', 'page'];
+
     public function wpSearch(Request $request)
     {
         $validated = $request->validate([
@@ -21,13 +38,70 @@ final class WpSearchController
             'postTypes.*' => ['nullable', 'string', 'sanitize:text'],
         ]);
 
-        $postTypes = $validated['postTypes'] ?? ['page', 'post'];
+        $requestedTypes = isset($validated['postTypes']) ? (array) $validated['postTypes'] : self::DEFAULT_POST_TYPES;
+
+        // Never trust the caller: the widget config decides which post types
+        // are searchable, not the request body.
+        $postTypes = array_intersect($requestedTypes, $this->getAllowedPostTypes());
 
         if (empty($postTypes)) {
-            return ['data' => [], 'pagination' => []];
+            return ['data' => [], 'pagination' => $this->getEmptyPagination()];
         }
 
-        return $this->getPageAndPosts($validated['search'], $validated['page'], $postTypes);
+        return $this->getPageAndPosts(
+            $validated['search'] ?? '',
+            $validated['page'] ?? 1,
+            array_values($postTypes)
+        );
+    }
+
+    /**
+     * Post types an anonymous caller is allowed to search.
+     *
+     * Union of the post types enabled on active WP Search channels of active
+     * widgets, capped by the post types currently registered as public, so
+     * unconfigured or non-public post types can never be enumerated through
+     * this endpoint. The filter can allow other types for special setups.
+     *
+     * @return string[]
+     */
+    private function getAllowedPostTypes()
+    {
+        $widgets = Widget::where('status', 1)->get(['id']);
+        $widgetIds = \is_array($widgets) ? array_map(function ($widget) {
+            return (int) $widget->id;
+        }, $widgets) : [];
+
+        $channels = empty($widgetIds) ? [] : WidgetChannel::where('status', 1)
+            ->where('channel_name', self::CHANNEL_NAME)
+            ->whereIn('widget_id', $widgetIds)
+            ->get(['config']);
+
+        $configured = [];
+
+        if (\is_array($channels)) {
+            foreach ($channels as $channel) {
+                $channelTypes = isset($channel->config->wp_post_types)
+                    ? (array) $channel->config->wp_post_types
+                    : self::DEFAULT_POST_TYPES;
+
+                $configured = array_merge($configured, $channelTypes);
+            }
+        }
+
+        $allowed = [];
+
+        foreach (array_unique($configured) as $postType) {
+            $postTypeObject = get_post_type_object($postType);
+
+            // A type that is no longer registered (its plugin was turned off)
+            // is dropped too: its old posts are still in the database.
+            if (!empty($postTypeObject->public)) {
+                $allowed[] = $postType;
+            }
+        }
+
+        return array_filter((array) Hooks::applyFilter(Config::withPrefix('wp_search_allowed_post_types'), $allowed), 'is_string');
     }
 
     private function getPageAndPosts($search, $page, $postTypes)
