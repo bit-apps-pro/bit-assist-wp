@@ -10,6 +10,7 @@ use AllowDynamicProperties;
 use BitApps\Assist\Config;
 use BitApps\Assist\Deps\BitApps\WPKit\Hooks\Hooks;
 use BitApps\Assist\Deps\BitApps\WPKit\Http\Request\Request;
+use BitApps\Assist\Model\Widget;
 use BitApps\Assist\Model\WidgetChannel;
 use WP_Query;
 
@@ -57,16 +58,23 @@ final class WpSearchController
     /**
      * Post types an anonymous caller is allowed to search.
      *
-     * Union of the post types enabled on active WP Search channels, capped by
-     * the post types WordPress itself exposes publicly, so unconfigured or
-     * non-public post types can never be enumerated through this endpoint.
+     * Union of the post types enabled on active WP Search channels of active
+     * widgets, capped by the post types currently registered as public, so
+     * unconfigured or non-public post types can never be enumerated through
+     * this endpoint. The filter can allow other types for special setups.
      *
      * @return string[]
      */
     private function getAllowedPostTypes()
     {
-        $channels = WidgetChannel::where('status', 1)
+        $widgets = Widget::where('status', 1)->get(['id']);
+        $widgetIds = \is_array($widgets) ? array_map(function ($widget) {
+            return (int) $widget->id;
+        }, $widgets) : [];
+
+        $channels = empty($widgetIds) ? [] : WidgetChannel::where('status', 1)
             ->where('channel_name', self::CHANNEL_NAME)
+            ->whereIn('widget_id', $widgetIds)
             ->get(['config']);
 
         $configured = [];
@@ -86,10 +94,9 @@ final class WpSearchController
         foreach (array_unique($configured) as $postType) {
             $postTypeObject = get_post_type_object($postType);
 
-            // Drop only what is positively known to be non-public. A type the
-            // admin picked that is not registered on front end requests stays,
-            // so this cannot silently break an existing configuration.
-            if (\is_null($postTypeObject) || !empty($postTypeObject->public)) {
+            // A type that is no longer registered (its plugin was turned off)
+            // is dropped too: its old posts are still in the database.
+            if (!empty($postTypeObject->public)) {
                 $allowed[] = $postType;
             }
         }
