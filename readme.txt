@@ -3,7 +3,7 @@
 Contributors: bitpressadmin, akaioum, shuvomohajan, shimulckbt
 Tags: chat, chat widget, facebook messenger, whatsapp button, whatsapp chat
 Requires at least: 5.1
-Tested up to: 7.1.4
+Tested up to: 7.2
 Requires PHP: 7.4
 Stable tag: 1.8.6
 License: GPLv2 or later
@@ -362,6 +362,7 @@ For a full list of every external service used, what data is sent, when it is se
 == Changelog ==
 = v1.8.6 (Dec 19, 2026) =
 * Security: WP Search now only returns content from the post types enabled in your WP Search channel.
+* Improvement: Tested up to WordPress 7.2.
 
 = v1.8.5 (Nov 12, 2026) =
 * Security: Improved the security of the chat widget so other websites can no longer misuse it.
